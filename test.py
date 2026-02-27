@@ -4,7 +4,6 @@ import sqlite3
 import hashlib
 import os
 from groq import Groq
-from dotenv import load_dotenv
 
 # -------------------------
 # LOAD API KEY
@@ -23,110 +22,23 @@ client = Groq(api_key=groq_api_key)
 st.set_page_config(page_title="MedSafe AI Pro", page_icon="🩺", layout="centered")
 
 # -------------------------
-# STYLING (MAIN + SIDEBAR PRO)
+# STYLING
 # -------------------------
 st.markdown("""
 <style>
-
 .stApp {
     background: linear-gradient(-45deg, #0f172a, #1e293b, #111827, #0f172a);
     background-size: 400% 400%;
     animation: gradientMove 15s ease infinite;
 }
-
 @keyframes gradientMove {
     0% { background-position: 0% 50%; }
     50% { background-position: 100% 50%; }
     100% { background-position: 0% 50%; }
 }
-
-.block-container {
-    padding-top: 5%;
-    max-width: 650px;
-}
-
-.main-title {
-    text-align: center;
-    font-size: 46px;
-    font-weight: 800;
-    background: linear-gradient(90deg, #2EC4B6, #3ddad7);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-}
-
-.stButton>button {
-    background: linear-gradient(90deg, #2EC4B6, #3ddad7);
-    color: white;
-    border-radius: 12px;
-    font-weight: bold;
-    transition: 0.3s;
-}
-
-.stButton>button:hover {
-    box-shadow: 0 0 20px rgba(46,196,182,0.7);
-    transform: scale(1.05);
-}
-
-/* SIDEBAR */
 section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0f2027, #203a43, #2c5364);
-    box-shadow: inset 0 0 40px rgba(0,0,0,0.7);
+    background: linear-gradient(180deg, #0b1c2d, #102a43, #0b1c2d) !important;
 }
-
-/* PROFILE UI */
-.profile-wrapper {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    margin-top: 20px;
-    margin-bottom: 30px;
-}
-
-.circle-progress {
-    width: 120px;
-    height: 120px;
-    border-radius: 50%;
-    background: conic-gradient(#2196F3 0% 85%, #1e293b 85% 100%);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 0 25px rgba(33,150,243,0.7);
-    position: relative;
-    transition: 0.4s;
-}
-
-.circle-progress:hover {
-    transform: scale(1.07);
-    box-shadow: 0 0 45px rgba(33,150,243,1);
-}
-
-.inner-circle {
-    width: 95px;
-    height: 95px;
-    border-radius: 50%;
-    background: #0f172a;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 45px;
-    color: white;
-}
-
-.tick-mark {
-    position: absolute;
-    bottom: 5px;
-    right: 12px;
-    font-size: 22px;
-}
-
-.safe-text {
-    margin-top: 12px;
-    font-size: 18px;
-    font-weight: bold;
-    color: #2EC4B6;
-    text-align: center;
-}
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -136,21 +48,22 @@ section[data-testid="stSidebar"] {
 conn = sqlite3.connect("database.db", check_same_thread=False)
 c = conn.cursor()
 
-c.execute("""
-CREATE TABLE IF NOT EXISTS users (
+c.execute("""CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY,
     password TEXT
-)
-""")
+)""")
 
-c.execute("""
-CREATE TABLE IF NOT EXISTS history (
+c.execute("""CREATE TABLE IF NOT EXISTS history (
     username TEXT,
     drug1 TEXT,
     drug2 TEXT,
     result TEXT
-)
-""")
+)""")
+
+c.execute("""CREATE TABLE IF NOT EXISTS allergies (
+    username TEXT,
+    allergy TEXT
+)""")
 
 conn.commit()
 
@@ -176,19 +89,18 @@ def login_user(username, password):
     c.execute("SELECT * FROM users WHERE username=?",
               (username.strip().lower(),))
     user = c.fetchone()
-    if user and user[1] == hash_password(password):
-        return True
-    return False
+    return user and user[1] == hash_password(password)
 
-def save_history(username, drug1, drug2, result):
-    c.execute("INSERT INTO history VALUES (?, ?, ?, ?)",
-              (username, drug1, drug2, result))
+# -------------------------
+# ALLERGY FUNCTIONS
+# -------------------------
+def add_allergy(username, allergy):
+    c.execute("INSERT INTO allergies VALUES (?, ?)", (username, allergy.lower()))
     conn.commit()
 
-def get_history(username):
-    c.execute("SELECT drug1, drug2, result FROM history WHERE username=?",
-              (username,))
-    return c.fetchall()
+def get_allergies(username):
+    c.execute("SELECT allergy FROM allergies WHERE username=?", (username,))
+    return [row[0] for row in c.fetchall()]
 
 # -------------------------
 # LOAD DRUG CSV
@@ -203,8 +115,8 @@ def check_interaction(d1, d2):
     for _, row in df.iterrows():
         if ((row['drug1'].lower() == d1.lower() and row['drug2'].lower() == d2.lower()) or
             (row['drug1'].lower() == d2.lower() and row['drug2'].lower() == d1.lower())):
-            return f"{row['severity']} Risk: {row['reason']}"
-    return "Safe: ⚠️ This combination appears safe but consult your doctor."
+            return row['severity'], row['reason']
+    return "Low", "No known major interaction."
 
 # -------------------------
 # SESSION STATE
@@ -217,25 +129,21 @@ if "logged_in" not in st.session_state:
 # -------------------------
 if not st.session_state.logged_in:
 
-    st.markdown('<div class="main-title">🩺 MedSafe AI Pro</div>', unsafe_allow_html=True)
+    st.title("🩺 MedSafe AI Pro")
     menu = st.radio("Select Option", ["Login", "Register"])
 
     if menu == "Register":
-        st.subheader("Create Account")
         new_user = st.text_input("Username")
         new_pass = st.text_input("Password", type="password")
-
         if st.button("Register"):
             if register_user(new_user, new_pass):
-                st.success("Account created successfully!")
+                st.success("Account created!")
             else:
-                st.error("Username already exists.")
+                st.error("Username exists.")
 
     if menu == "Login":
-        st.subheader("Login")
         user = st.text_input("Username")
         password = st.text_input("Password", type="password")
-
         if st.button("Login"):
             if login_user(user, password):
                 st.session_state.logged_in = True
@@ -249,86 +157,102 @@ if not st.session_state.logged_in:
 # -------------------------
 else:
 
-    st.sidebar.success(f"Welcome {st.session_state.username}")
+    username = st.session_state.username
 
-    # SIDEBAR PROFILE UI
-    st.sidebar.markdown("""
-    <div class="profile-wrapper">
-        <div class="circle-progress">
-            <div class="inner-circle">
-                👤
-            </div>
-            <div class="tick-mark">✅</div>
-        </div>
-        <div class="safe-text">You Are Safe</div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.sidebar.success(f"Welcome {username}")
 
     if st.sidebar.button("Logout"):
         st.session_state.logged_in = False
         st.rerun()
 
-    st.title("🩺 MedSafe AI Dashboard")
+    tabs = st.tabs(["💊 Drug Checker", "⚠️ Allergies", "🩹 Side Effects", "🤖 AI Chat"])
 
-    tabs = st.tabs(["💊 Drug Checker", "📊 History", "🤖 AI Chatbot"])
-
-    # Drug Checker
+    # -------------------------
+    # DRUG CHECKER + RISK METER
+    # -------------------------
     with tabs[0]:
-        age = st.number_input("Patient Age", min_value=0, max_value=120)
+
         drug_list = sorted(set(df['drug1'].tolist() + df['drug2'].tolist()))
         drug1 = st.selectbox("Medicine 1", drug_list)
         drug2 = st.selectbox("Medicine 2", drug_list)
 
         if st.button("Analyze Interaction"):
-            result = check_interaction(drug1, drug2)
 
-            if "High" in result:
-                st.error(result)
-            elif "Moderate" in result:
-                st.warning(result)
+            severity, reason = check_interaction(drug1, drug2)
+
+            risk_score = {"Low": 25, "Moderate": 60, "High": 90}.get(severity, 20)
+
+            st.progress(risk_score)
+
+            if severity == "High":
+                st.error(f"🔴 High Risk: {reason}")
+            elif severity == "Moderate":
+                st.warning(f"🟡 Moderate Risk: {reason}")
             else:
-                st.success(result)
+                st.success(f"🟢 Low Risk: {reason}")
 
-            save_history(st.session_state.username, drug1, drug2, result)
+            # Allergy Check
+            allergies = get_allergies(username)
+            if drug1.lower() in allergies or drug2.lower() in allergies:
+                st.error("⚠️ ALERT: This drug matches your recorded allergy!")
 
-    # History
+    # -------------------------
+    # ALLERGY TRACKER
+    # -------------------------
     with tabs[1]:
-        records = get_history(st.session_state.username)
-        if records:
-            for r in records:
-                st.write(f"{r[0]} + {r[1]} → {r[2]}")
-        else:
-            st.info("No history yet.")
 
-    # AI Chatbot
+        st.subheader("Your Recorded Allergies")
+
+        new_allergy = st.text_input("Add Allergy (e.g., aspirin, penicillin)")
+
+        if st.button("Add Allergy"):
+            add_allergy(username, new_allergy)
+            st.success("Allergy added.")
+
+        allergies = get_allergies(username)
+
+        if allergies:
+            for a in allergies:
+                st.write(f"• {a}")
+        else:
+            st.info("No allergies recorded.")
+
+    # -------------------------
+    # SIDE EFFECT ANALYZER
+    # -------------------------
     with tabs[2]:
 
-        if "chat_history" not in st.session_state:
-            st.session_state.chat_history = []
+        selected_drug = st.selectbox("Select Drug", drug_list)
 
-        user_input = st.text_input("Ask a medical safety question")
+        if st.button("Analyze Side Effects"):
+            try:
+                response = client.chat.completions.create(
+                    model="llama-3.1-8b-instant",
+                    messages=[
+                        {"role": "system", "content": "You are a medical safety assistant. List common and serious side effects. Do not diagnose."},
+                        {"role": "user", "content": f"List side effects of {selected_drug}"}
+                    ]
+                )
+                st.write(response.choices[0].message.content)
+            except Exception as e:
+                st.error(str(e))
+
+    # -------------------------
+    # AI CHAT
+    # -------------------------
+    with tabs[3]:
+
+        user_input = st.text_input("Ask a safety question")
 
         if st.button("Send"):
-            if user_input:
-                try:
-                    response = client.chat.completions.create(
-                        model="llama-3.1-8b-instant",
-                        messages=[
-                            {"role": "system", "content": "You are a medical drug safety assistant. Do not diagnose or prescribe. Always recommend consulting a certified doctor."},
-                            {"role": "user", "content": user_input}
-                        ]
-                    )
-
-                    ai_reply = response.choices[0].message.content
-
-                except Exception as e:
-                    ai_reply = f"Error: {str(e)}"
-
-                st.session_state.chat_history.append(("You", user_input))
-                st.session_state.chat_history.append(("MedSafe AI", ai_reply))
-
-        for speaker, message in st.session_state.chat_history:
-            if speaker == "You":
-                st.markdown(f"<div style='text-align:right;background:#1f6f78;color:white;padding:10px;border-radius:15px;margin:5px;max-width:75%;margin-left:auto;'><b>You:</b><br>{message}</div>", unsafe_allow_html=True)
-            else:
-                st.markdown(f"<div style='text-align:left;background:#1b3a41;color:#2EC4B6;padding:10px;border-radius:15px;margin:5px;max-width:75%;'><b>MedSafe AI:</b><br>{message}</div>", unsafe_allow_html=True)
+            try:
+                response = client.chat.completions.create(
+                    model="llama-3.1-8b-instant",
+                    messages=[
+                        {"role": "system", "content": "You are a medical drug safety assistant. Always recommend consulting a doctor."},
+                        {"role": "user", "content": user_input}
+                    ]
+                )
+                st.write(response.choices[0].message.content)
+            except Exception as e:
+                st.error(str(e))
